@@ -50,6 +50,11 @@ _____ _                        _    ___ _____  _
   #include "StreamString.h"
   #include "AsyncTCP.h"
   #include "ESPAsyncWebServer.h"
+  #include "MD5Builder.h"
+  #include "esp_partition.h"
+  #ifndef SPI_FLASH_SEC_SIZE
+    #define SPI_FLASH_SEC_SIZE 4096
+  #endif
   #define ELEGANTOTA_WEBSERVER AsyncWebServer
 #endif
 
@@ -122,6 +127,48 @@ class ElegantOTAClass{
     std::function<void()> preUpdateCallback = NULL;
     std::function<void(size_t current, size_t final)> progressUpdateCallback = NULL;
     std::function<void(bool success)> postUpdateCallback = NULL;
+
+    #if defined(ESP32)
+      // Direct filesystem update via esp_partition API.
+      // Needed because newer arduino-esp32 cores ignore the partition label
+      // passed to Update.begin() and would always flash the first SPIFFS
+      // partition instead of the requested one.
+      const esp_partition_t* _fs_partition = nullptr;
+      uint8_t*    _fs_buffer = nullptr;
+      size_t      _fs_buffer_len = 0;
+      size_t      _fs_written = 0;
+      bool        _fs_direct = false;
+      bool        _fs_update_error = false;
+      String      _fs_target_md5 = "";
+      MD5Builder  _fs_md5;
+
+      /**
+       * @brief Start a direct filesystem update on the partition named by FsPartitionLabel
+       * @param md5hash expected MD5 hash of the uploaded image ("" to skip verification)
+       * @return true on success
+       */
+      bool startFsUpdate(const String& md5hash);
+
+      /**
+       * @brief Write a chunk of uploaded data to the target partition
+       */
+      bool writeFsChunk(uint8_t* data, size_t len);
+
+      /**
+       * @brief Erase and write the currently buffered sector to flash
+       */
+      bool flushFsBuffer();
+
+      /**
+       * @brief Finalize the direct filesystem update and verify the MD5 hash
+       */
+      bool endFsUpdate();
+    #endif
+
+    /**
+     * @brief Check whether the currently active update (firmware or direct filesystem) has failed
+     */
+    bool hasUpdateError();
 
     /*
     * @brief get the device info as json document

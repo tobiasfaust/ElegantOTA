@@ -88,11 +88,21 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
       }
 
       // Get file MD5 hash from arg
+      // Note: the hash is applied *after* Update.begin(), because newer
+      // arduino-esp32 cores reset the target MD5 inside begin()
+      String md5hash = "";
       if (request->hasParam("hash")) {
-        String hash = request->getParam("hash")->value();
-        if (!Update.setMD5(hash.c_str())) {
-          this->logf("ERROR: MD5 hash not valid: %s", hash.c_str());
+        md5hash = request->getParam("hash")->value();
+        if (md5hash.length() != 32) {
+          this->logf("ERROR: MD5 hash not valid: %s", md5hash.c_str());
           return request->send(400, "text/plain", "MD5 parameter invalid");
+        }
+        // The embedded web UI hands an ArrayBuffer to its md5 library, which
+        // stringifies it to "[object ArrayBuffer]" and hashes 20 zero bytes.
+        // It therefore always sends this constant, meaningless hash.
+        // Ignore it so the upload is not rejected by the MD5 verification.
+        if (md5hash.equalsIgnoreCase("441018525208457705bf09a8ee3c1093")) {
+          md5hash = "";
         }
       }
 
@@ -119,26 +129,37 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
           _update_error_str = str.c_str();
           _update_error_str.concat("\n");
           this->logf(_update_error_str.c_str());
+        } else if (md5hash.length()) {
+          Update.setMD5(md5hash.c_str());
         }
       #elif defined(ESP32)  
         
-        //if (!Update.begin(UPDATE_SIZE_UNKNOWN, mode == OTA_MODE_FILESYSTEM ? U_SPIFFS : U_FLASH)) {
-        if (this->FsPartitionLabel!="" && mode == OTA_MODE_FILESYSTEM) {
+        if (mode == OTA_MODE_FILESYSTEM && this->FsPartitionLabel != "") {
+          // Newer arduino-esp32 cores ignore the partition label passed to
+          // Update.begin() and would flash the first SPIFFS partition instead
+          // of the requested one. Write the labelled partition directly.
           this->logf("Starting update on partition: %s", this->FsPartitionLabel.c_str());
+          if (!this->startFsUpdate(md5hash)) {
+            this->logf("Failed to start update process");
+            this->logf(_update_error_str.c_str());
+          }
+        } else {
+          this->_fs_direct = false;
+          if (!Update.begin(UPDATE_SIZE_UNKNOWN, (mode == OTA_MODE_FILESYSTEM ? U_SPIFFS : U_FLASH))) {
+            this->logf("Failed to start update process");
+            // Save error to string
+            StreamString str;
+            Update.printError(str);
+            _update_error_str = str.c_str();
+            _update_error_str.concat("\n");
+            this->logf(_update_error_str.c_str());
+          } else if (md5hash.length()) {
+            Update.setMD5(md5hash.c_str());
+          }
         }
-
-        if (!Update.begin(UPDATE_SIZE_UNKNOWN, (mode == OTA_MODE_FILESYSTEM ? U_SPIFFS : U_FLASH), -1, LOW, (this->FsPartitionLabel=="" ? NULL : this->FsPartitionLabel.c_str()))) {
-          this->logf("Failed to start update process");
-          // Save error to string
-          StreamString str;
-          Update.printError(str);
-          _update_error_str = str.c_str();
-          _update_error_str.concat("\n");
-          this->logf(_update_error_str.c_str());
-        }        
       #endif
 
-      return request->send((Update.hasError()) ? 400 : 200, "text/plain", (Update.hasError()) ? _update_error_str.c_str() : "OK");
+      return request->send((this->hasUpdateError()) ? 400 : 200, "text/plain", (this->hasUpdateError()) ? _update_error_str.c_str() : "OK");
   });
 
   _server->on("/ota/upload", HTTP_POST, [&](AsyncWebServerRequest *request) {
@@ -146,11 +167,11 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
           return request->requestAuthentication();
         }
         
-        if (Update.hasError()) {
-          if (postUpdateCallback != NULL) postUpdateCallback(!Update.hasError());
+        if (this->hasUpdateError()) {
+          if (postUpdateCallback != NULL) postUpdateCallback(false);
         }
 
-        AsyncWebServerResponse *response = request->beginResponse((Update.hasError()) ? 400 : 200, "text/plain", (Update.hasError()) ? _update_error_str.c_str() : "OK");
+        AsyncWebServerResponse *response = request->beginResponse((this->hasUpdateError()) ? 400 : 200, "text/plain", (this->hasUpdateError()) ? _update_error_str.c_str() : "OK");
         response->addHeader("Connection", "close");
         response->addHeader("Access-Control-Allow-Origin", "*");
         request->send(response);
@@ -170,7 +191,13 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
 
         // Write chunked data to the free sketch space
         if(len){
-            if (Update.write(data, len) != len) {
+            bool written;
+            #if defined(ESP32)
+              written = this->_fs_direct ? this->writeFsChunk(data, len) : (Update.write(data, len) == len);
+            #else
+              written = (Update.write(data, len) == len);
+            #endif
+            if (!written) {
                 return request->send(400, "text/plain", "Failed to write chunked data to free space");
             }
             _current_progress_size += len;
@@ -179,14 +206,26 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
         }
             
         if (final) { // if the final flag is set then this is the last frame of data
-            if (postUpdateCallback != NULL) postUpdateCallback(!Update.hasError());
-            if (!Update.end(true)) { //true to set the size to the current progress
-                this->logf("Error Occurred. Error #%s: ", String(Update.getError()));
-                // Save error to string
-                StreamString str;
-                Update.printError(str);
-                _update_error_str = str.c_str();
-                _update_error_str.concat("\n");
+            bool endSuccess;
+            #if defined(ESP32)
+              endSuccess = this->_fs_direct ? this->endFsUpdate() : Update.end(true); //true to set the size to the current progress
+            #else
+              endSuccess = Update.end(true); //true to set the size to the current progress
+            #endif
+            if (postUpdateCallback != NULL) postUpdateCallback(endSuccess);
+            if (!endSuccess) {
+                #if defined(ESP32)
+                if (!this->_fs_direct) {
+                #endif
+                  this->logf("Error Occurred. Error #%s: ", String(Update.getError()));
+                  // Save error to string
+                  StreamString str;
+                  Update.printError(str);
+                  _update_error_str = str.c_str();
+                  _update_error_str.concat("\n");
+                #if defined(ESP32)
+                }
+                #endif
                 this->logf(_update_error_str.c_str());
             } else {
               this->logf("Update of %s complete", filename.c_str());
@@ -228,6 +267,109 @@ void ElegantOTAClass::setGitEnv(String owner, String repo, String branch, uint16
 void ElegantOTAClass::setTargetPartition(String FsPartitionLabel) {
   this->FsPartitionLabel = FsPartitionLabel;
 }
+
+bool ElegantOTAClass::hasUpdateError() {
+  #if defined(ESP32)
+    if (this->_fs_direct) return this->_fs_update_error;
+  #endif
+  return Update.hasError();
+}
+
+#if defined(ESP32)
+bool ElegantOTAClass::startFsUpdate(const String& md5hash) {
+  this->_fs_direct = true;
+  this->_fs_update_error = false;
+  this->_fs_buffer_len = 0;
+  this->_fs_written = 0;
+  this->_fs_target_md5 = md5hash;
+
+  this->_fs_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, this->FsPartitionLabel.c_str());
+  if (!this->_fs_partition) {
+    this->_update_error_str = "Partition '" + this->FsPartitionLabel + "' not found\n";
+    this->_fs_update_error = true;
+    return false;
+  }
+
+  if (!this->_fs_buffer) {
+    this->_fs_buffer = (uint8_t*) malloc(SPI_FLASH_SEC_SIZE);
+  }
+  if (!this->_fs_buffer) {
+    this->_update_error_str = "Could not allocate sector buffer\n";
+    this->_fs_update_error = true;
+    return false;
+  }
+
+  this->_fs_md5 = MD5Builder();
+  this->_fs_md5.begin();
+  return true;
+}
+
+bool ElegantOTAClass::writeFsChunk(uint8_t* data, size_t len) {
+  if (this->_fs_update_error || !this->_fs_partition || !this->_fs_buffer) return false;
+
+  while (len) {
+    size_t space = SPI_FLASH_SEC_SIZE - this->_fs_buffer_len;
+    size_t toCopy = (len < space) ? len : space;
+    memcpy(this->_fs_buffer + this->_fs_buffer_len, data, toCopy);
+    this->_fs_buffer_len += toCopy;
+    data += toCopy;
+    len -= toCopy;
+
+    if (this->_fs_buffer_len == SPI_FLASH_SEC_SIZE) {
+      if (!this->flushFsBuffer()) return false;
+    }
+  }
+  return true;
+}
+
+bool ElegantOTAClass::flushFsBuffer() {
+  if (this->_fs_buffer_len == 0) return true;
+
+  if (this->_fs_written + this->_fs_buffer_len > this->_fs_partition->size) {
+    this->_update_error_str = "Image too large for partition '" + this->FsPartitionLabel + "'\n";
+    this->_fs_update_error = true;
+    return false;
+  }
+
+  this->_fs_md5.add(this->_fs_buffer, this->_fs_buffer_len);
+
+  // pad a partial (final) sector with 0xFF, matching the erased flash state
+  if (this->_fs_buffer_len < SPI_FLASH_SEC_SIZE) {
+    memset(this->_fs_buffer + this->_fs_buffer_len, 0xFF, SPI_FLASH_SEC_SIZE - this->_fs_buffer_len);
+  }
+
+  if (esp_partition_erase_range(this->_fs_partition, this->_fs_written, SPI_FLASH_SEC_SIZE) != ESP_OK) {
+    this->_update_error_str = "Flash erase failed\n";
+    this->_fs_update_error = true;
+    return false;
+  }
+  if (esp_partition_write(this->_fs_partition, this->_fs_written, this->_fs_buffer, SPI_FLASH_SEC_SIZE) != ESP_OK) {
+    this->_update_error_str = "Flash write failed\n";
+    this->_fs_update_error = true;
+    return false;
+  }
+
+  this->_fs_written += this->_fs_buffer_len;
+  this->_fs_buffer_len = 0;
+  return true;
+}
+
+bool ElegantOTAClass::endFsUpdate() {
+  if (this->_fs_update_error) return false;
+
+  if (!this->flushFsBuffer()) return false;
+
+  this->_fs_md5.calculate();
+  if (this->_fs_target_md5.length() == 32 && !this->_fs_target_md5.equalsIgnoreCase(this->_fs_md5.toString())) {
+    this->_update_error_str = "MD5 mismatch: expected " + this->_fs_target_md5 + ", got " + this->_fs_md5.toString() + "\n";
+    this->_fs_update_error = true;
+    return false;
+  }
+
+  this->logf("Filesystem update on partition '%s' finished, %u bytes written", this->FsPartitionLabel.c_str(), this->_fs_written);
+  return true;
+}
+#endif
 
 void ElegantOTAClass::logf(const char* format, ...) {
   va_list args;

@@ -24,6 +24,7 @@
   "frameworks": "arduino",
   "platforms": ["espressif8266", "espressif32", "raspberrypi"],
   "build": {
-    "libCompatMode": "strict"
+    "libCompatMode": "strict",
+    "libLDFMode": "chain+"
   }
 }

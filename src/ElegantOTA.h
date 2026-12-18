@@ -34,22 +34,40 @@ _____ _                        _    ___ _____  _
   #define DEBUGMODE 0
 #endif
 
+#ifndef ELEGANTOTA_USE_ASYNC_WEBSERVER
+  #define ELEGANTOTA_USE_ASYNC_WEBSERVER 0
+#endif
+
+#if ELEGANTOTA_USE_ASYNC_WEBSERVER != 0 && ELEGANTOTA_USE_ASYNC_WEBSERVER != 1
+  #error "ELEGANTOTA_USE_ASYNC_WEBSERVER must be 0 or 1"
+#endif
+
 #if defined(ESP8266)
   #include <functional>
   #include "FS.h"
   #include "LittleFS.h"
-  #include <Updater.h>  // angle brackets: don't collide with the local updater.h
+  #include <Updater.h>
   #include "StreamString.h"
-  #include "ESPAsyncTCP.h"
-  #include "ESPAsyncWebServer.h"
-  #define ELEGANTOTA_WEBSERVER AsyncWebServer
+  #if ELEGANTOTA_USE_ASYNC_WEBSERVER
+    #include "ESPAsyncTCP.h"
+    #include "ESPAsyncWebServer.h"
+    #define ELEGANTOTA_WEBSERVER AsyncWebServer
+  #else
+    #include <ESP8266WebServer.h>
+    #define ELEGANTOTA_WEBSERVER ESP8266WebServer
+  #endif
 #elif defined(ESP32)
   #include <functional>
   #include "FS.h"
-  #include "AsyncTCP.h"
-  #include "ESPAsyncWebServer.h"
-  #include "updater.h"
-  #define ELEGANTOTA_WEBSERVER AsyncWebServer
+  #include "ElegantOTAUpdater.h"
+  #if ELEGANTOTA_USE_ASYNC_WEBSERVER
+    #include "AsyncTCP.h"
+    #include "ESPAsyncWebServer.h"
+    #define ELEGANTOTA_WEBSERVER AsyncWebServer
+  #else
+    #include <WebServer.h>
+    #define ELEGANTOTA_WEBSERVER WebServer
+  #endif
 #endif
 
 enum OTA_Mode {
@@ -95,7 +113,9 @@ class ElegantOTAClass{
     void setTargetPartition(String FsPartitionLabel);
 
   private:
-    ELEGANTOTA_WEBSERVER *_server;
+    #if ELEGANTOTA_USE_ASYNC_WEBSERVER
+      ELEGANTOTA_WEBSERVER *_server;
+    #endif
 
     bool      _authenticate;
     String    _username;
@@ -120,6 +140,8 @@ class ElegantOTAClass{
     bool _combinedFirmwareUpload = false;
     bool _completeCombinedFilesystem = false;
     bool _uploadFinished = false;
+    bool _uploadFailed = false;
+    bool _endCallbackCalled = false;
     String _pendingFilesystemHash = "";
 
     std::function<void()> preUpdateCallback = NULL;
@@ -138,6 +160,12 @@ class ElegantOTAClass{
      * @brief Check whether the currently active update (firmware or direct filesystem) has failed
      */
     bool hasUpdateError();
+    void initialize(const char *username, const char *password);
+    int startUpdate(const String& mode, bool hasMode, String md5hash, bool hasHash,
+                    const String& combined, const String& filesystemHash);
+    bool writeUpdate(uint8_t *data, size_t len, size_t total);
+    bool finishUpdate(const String& filename);
+    bool uploadFailed();
 
     /*
     * @brief get the device info as json document

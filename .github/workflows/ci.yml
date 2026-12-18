@@ -1,0 +1,40 @@
+name: PlatformIO CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: esp32-async
+            example: examples/AsyncDemo
+          - environment: esp32-sync
+            example: examples/Demo
+          - environment: esp8266-async
+            example: examples/AsyncDemo
+          - environment: esp8266-sync
+            example: examples/Demo
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install PlatformIO
+        run: python -m pip install platformio
+
+      - name: Compile example
+        env:
+          PLATFORMIO_SRC_DIR: ${{ matrix.example }}
+        run: pio run -e "${{ matrix.environment }}"

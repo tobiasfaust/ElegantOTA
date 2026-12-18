@@ -46,10 +46,30 @@ ElegantOTA works on the following microcontrollers/boards:
 <br/>
 <br/>
 
+## Web server integration
+
+On ESP32 and ESP8266, select exactly one server type for the whole project,
+including the library, with `ELEGANTOTA_USE_ASYNC_WEBSERVER`:
+
+- `1`: `AsyncWebServer`, requiring the ESP32Async fork of
+  ESPAsyncWebServer and its platform-specific TCP dependency.
+- `0` (default): the platform's synchronous web server. The async libraries
+  are not required unless another component uses them.
+
+Set this as a project-wide build flag, for example
+`-D ELEGANTOTA_USE_ASYNC_WEBSERVER=1` in PlatformIO for an async server. The
+four PlatformIO environments cover both choices on each platform.
+
+Both server types use the same OTA endpoints and updater. With a synchronous
+server, call `server.handleClient()` in addition to `ElegantOTA.loop()`.
+
 ## Combined updates
 
 On ESP32, the OTA page offers **Default (Firmware + Filesystem)** for a
 published version containing both images for the selected chip and variant.
+If only one image is available, only its corresponding mode is offered.
+When both are available, selecting an individual mode displays a reminder to
+update firmware and filesystem together.
 Both images are downloaded before flashing. Firmware is validated first,
 then the filesystem is written, and finally the firmware is activated and
 the device restarts if automatic reboot is enabled. Individual firmware and

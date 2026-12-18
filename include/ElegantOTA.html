@@ -75,7 +75,7 @@ function init() {
       .catch(error => console.error('Error loading versions:', error));
 } 
 
-function setOtaModes(list) {
+function setOtaModes(list, allowCombined) {
   const parent = document.getElementById('otaMode');
   parent.innerHTML = ''; // Clear existing list
 
@@ -86,7 +86,7 @@ function setOtaModes(list) {
   def.selected = true;
   parent.appendChild(def);
 
-  if (window.combinedOTA && list.has('firmware') && list.has('filesystem')) {
+  if (allowCombined && window.combinedOTA && list.has('firmware') && list.has('filesystem')) {
     const o = document.createElement('option');
     o.value = 'default';
     o.text = 'Default (Firmware + Filesystem)';
@@ -109,47 +109,45 @@ function setOtaModes(list) {
   }
 }
 
-function resetOtaModes(versionNumber) { 
-  const fileTypes = new Set();
-  const variant = document.getElementById('variants').value;
+function getVersionParts(versionNumber, variant) {
+  if (!versionNumber || !variant) return [];
 
-  // check at first the releases which OTA-Modes are available for the selected version and chipFamily
-  for (const release of releases) {
-    if (release.build == versionNumber && release.variant == variant) {
-      release.builds.forEach(build => {
-        if (build.chipFamily == chipFamily) {
-          build.parts.forEach(part => {
-            fileTypes.add(part.filetype);
-          });
-        }
-      });
+  for (const entries of [releases, versions]) {
+    let parts = [];
+    for (const entry of entries) {
+      if (entry.build == versionNumber && entry.variant == variant) {
+        entry.builds.forEach(build => {
+          if (build.chipFamily == chipFamily) parts = build.parts;
+        });
+      }
     }
+    if (parts.length > 0) return parts;
   }
+  return [];
+}
 
-  for (const version of versions) {
-    if (version.build == versionNumber && version.variant == variant) {
-      version.builds.forEach(build => {
-        if (build.chipFamily == chipFamily) {
-          build.parts.forEach(part => {
-            fileTypes.add(part.filetype);
-          });
-        }
-      });
-    }
-  }
-
-  if (!versionNumber) {
-    fileTypes.add('firmware');
-    fileTypes.add('filesystem');
-  }
-  
-  if (versionNumber && fileTypes.has('firmware') && fileTypes.has('filesystem')) {
+function updateMultipleModesHint() {
+  const mode = document.getElementById('otaMode');
+  const hasFirmware = Array.from(mode.options).some(option => option.value === 'fr');
+  const hasFilesystem = Array.from(mode.options).some(option => option.value === 'fs');
+  if (document.getElementById('versions').value && hasFirmware && hasFilesystem &&
+      (mode.value === 'fr' || mode.value === 'fs')) {
     showAlert('Please flash firmware AND filesystem together!', true);
   } else {
     clearAlert();
   }
-    
-  setOtaModes(fileTypes);
+}
+
+function resetOtaModes(versionNumber) {
+  const variant = document.getElementById('variants').value;
+  const fileTypes = new Set(getVersionParts(versionNumber, variant).map(part => part.filetype));
+  if (!versionNumber) {
+    fileTypes.add('firmware');
+    fileTypes.add('filesystem');
+  }
+
+  setOtaModes(fileTypes, !!versionNumber);
+  updateMultipleModesHint();
 }
   
 function resetVariants(versionNumber) {
@@ -210,31 +208,7 @@ function onVersionSelect() {
   
   console.log(`selected version: ${object.value} , variant: ${variant}, OTA Mode: ${otamode}`);
 
-  var parts = [];
-
-  // looking for the selected version in the releases
-  for (const release of releases) {
-    if (release.build == object.value && release.variant == variant) {
-      release.builds.forEach(build => {
-        if (build.chipFamily == chipFamily) {
-          parts = build.parts;
-        }
-      });
-    }
-  }
-
-  // if not found in releases, look in the versions
-  if (parts.length == 0) {
-    for (const version of versions) {
-      if (version.build == object.value && version.variant == variant) {
-        version.builds.forEach(build => {
-          if (build.chipFamily == chipFamily) {
-            parts = build.parts;
-          }
-        });
-      }
-    }
-  }
+  const parts = getVersionParts(object.value, variant);
 
   // if found, load the binary file
   if (parts.length > 0) {
@@ -409,7 +383,7 @@ async function downloadBinary(part) {
             <p>
               OTA Mode
             </p>
-            <select id="otaMode" class="block appearance-none py-1 px-2 text-sm text-gray-900 border border-gray-200 rounded-lg bg-gray-50 focus:ring-blue-500 focus:border-blue-500 dark:bg-[#242526] dark:border-[#242526] dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
+            <select id="otaMode" onchange="updateMultipleModesHint()" class="block appearance-none py-1 px-2 text-sm text-gray-900 border border-gray-200 rounded-lg bg-gray-50 focus:ring-blue-500 focus:border-blue-500 dark:bg-[#242526] dark:border-[#242526] dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
             </select>
           </div>
 

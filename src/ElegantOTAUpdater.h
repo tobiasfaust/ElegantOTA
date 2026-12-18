@@ -1,5 +1,5 @@
 /**
- * @name Updater
+ * @name ElegantOTA Updater
  * @brief Self-contained OTA updater for ESP32, independent of the Arduino Update class.
  *
  * Firmware updates are performed through the official IDF OTA API

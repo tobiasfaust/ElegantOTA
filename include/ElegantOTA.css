@@ -849,3 +849,15 @@ video {
   --tw-ring-opacity: 1;
   --tw-ring-color: rgb(22 101 52 / var(--tw-ring-opacity));
 }
+
+.ota-alert-error, .dark .ota-alert-error {
+  color: #dc2626;
+  font-weight: bold;
+  animation: ota-alert-blink 1s ease-in-out infinite;
+}
+@keyframes ota-alert-blink {
+  50% { opacity: 0.4; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ota-alert-error, .dark .ota-alert-error { animation: none; }
+}

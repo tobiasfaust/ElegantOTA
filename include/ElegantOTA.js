@@ -435,6 +435,24 @@ const hide = (id) => {
   document.getElementById(id).classList.add("hidden");
 };
 
+let alertTimeout;
+const clearAlert = () => {
+  clearTimeout(alertTimeout);
+  const hint = document.getElementById("hintMultipleModes");
+  hint.style.display = "none";
+  hint.textContent = "";
+};
+
+const showAlert = (message, isError = false) => {
+  clearTimeout(alertTimeout);
+  const hint = document.getElementById("hintMultipleModes");
+  hint.classList.toggle("ota-alert-error", isError);
+  hint.setAttribute("aria-live", isError ? "assertive" : "polite");
+  hint.textContent = message;
+  hint.style.display = "flex";
+  alertTimeout = setTimeout(clearAlert, 5000);
+};
+
 const setProgressTitle = (text) => {
   document.getElementById("progressTitle").textContent = text;
 };
@@ -546,11 +564,11 @@ const startCombinedOTA = async (firmware, filesystem) => {
 
 const validateFiles = (files) => {
   if (files.length !== 1) {
-    alert("You can only upload one (.bin) file at a time.");
+    showAlert("You can only upload one (.bin) file at a time.", true);
     return false;
   }
   if (files[0].name.split(".").pop() != "bin") {
-    alert("You can only upload (.bin) files.");
+    showAlert("You can only upload (.bin) files.", true);
     return false;
   }
   return true;
@@ -564,11 +582,11 @@ uploadButton.addEventListener("click", function (event) {
   event.preventDefault();
   const mode = document.getElementById("otaMode").value;
   if (mode === "default") {
-    alert("Default cannot be used with a local file. Select Firmware or Filesystem first.");
+    showAlert("Default cannot be used with a local file. Select Firmware or Filesystem first.", true);
     return;
   }
   if (mode !== "fr" && mode !== "fs") {
-    alert("Select Firmware or Filesystem first.");
+    showAlert("Select Firmware or Filesystem first.", true);
     return;
   }
   fileInput.click();
@@ -577,7 +595,7 @@ uploadButton.addEventListener("click", function (event) {
 /** Callback des Datei-Inputs (im HTML als onFileInput referenziert) */
 function onFileInput(files, mode = document.getElementById("otaMode").value) {
   if (mode !== "fr" && mode !== "fs") {
-    alert("Default cannot be used with a local file. Select Firmware or Filesystem first.");
+    showAlert("Default cannot be used with a local file. Select Firmware or Filesystem first.", true);
     return false;
   }
   if (!validateFiles(files)) return false;
@@ -593,3 +611,5 @@ function resetView() {
 window.onFileInput = onFileInput;
 window.startCombinedOTA = startCombinedOTA;
 window.resetView = resetView;
+window.showAlert = showAlert;
+window.clearAlert = clearAlert;

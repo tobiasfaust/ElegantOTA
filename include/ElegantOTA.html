@@ -143,8 +143,11 @@ function resetOtaModes(versionNumber) {
     fileTypes.add('filesystem');
   }
   
-  if(versionNumber && fileTypes.has('firmware') && fileTypes.has('filesystem')) document.getElementById('hintMultipleModes').style.display = 'flex';
-  else document.getElementById('hintMultipleModes').style.display = 'none';
+  if (versionNumber && fileTypes.has('firmware') && fileTypes.has('filesystem')) {
+    showAlert('Please flash firmware AND filesystem together!', true);
+  } else {
+    clearAlert();
+  }
     
   setOtaModes(fileTypes);
 }
@@ -191,17 +194,17 @@ function onVersionSelect() {
   console.log("Variant: " + variant);
 
   if(object.value == "") { 
-    alert('Please select a version.');
+    showAlert('Please select a version.', true);
     return;
   }
 
   if (typeof otamode === 'undefined') {
-    alert('Please select an OTA Mode.');
+    showAlert('Please select an OTA Mode.', true);
     return;
   }
 
   if (typeof variant === 'undefined') {
-    alert('Please select a variant.');
+    showAlert('Please select a variant.', true);
     return;
   }
   
@@ -238,6 +241,7 @@ function onVersionSelect() {
     loadBinaryFile(parts);
   } else {
     console.error('No OTA Files found for selected version and variant.');
+    showAlert('No OTA files found for the selected version and variant.', true);
   }
 
 } 
@@ -248,7 +252,7 @@ function onVersionSelect() {
 function onFileSelect() {
   otamode = document.getElementById('otaMode').value;
   if (otamode === 'default') {
-    alert('Default cannot be used with a local file. Select Firmware or Filesystem first.');
+    showAlert('Default OTA-Mode cannot be used with a local file. Select Firmware or Filesystem first.', true);
     return;
   }
   fileInput = document.getElementById('fileInput');
@@ -276,7 +280,7 @@ async function loadBinaryFile(files) {
       onFileInput([file], mode);
     }
   } catch (error) {
-    alert('Could not download update: ' + error.message);
+    showAlert('Could not download update: ' + error.message, true);
   }
 }
 
@@ -350,12 +354,7 @@ async function downloadBinary(part) {
           </div>
         </td></tr></table>
         
-        <!-- hint if multiple OTA-Modes exists -->
-        <div id="hintMultipleModes" style="display: none;" class="flex flex-col justify-center">
-          <span class="text-center text-xs dark:text-[#b0b3b8]">
-            Please flash firmware AND filesystem together!
-          </span>
-        </div>
+        <div id="hintMultipleModes" role="status" aria-live="polite" style="display: none;" class="flex flex-col justify-center text-center text-xs dark:text-[#b0b3b8]"></div>
       
         <!-- <form>
           <div id="dropzone" class="px-10 py-10 border rounded-xl border-dashed dark:border-opacity-20 border-opacity-20 dark:hover:border-opacity-80 hover:border-opacity-80 text-sm dark:border-[#e4e6eb] border-[#18191a] transition-colors cursor-pointer text-center w-[320px]">

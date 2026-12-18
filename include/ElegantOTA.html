@@ -250,13 +250,7 @@ function onVersionSelect() {
  * function called when a custom binary file is selected
  */
 function onFileSelect() {
-  otamode = document.getElementById('otaMode').value;
-  if (otamode === 'default') {
-    showAlert('Default OTA-Mode cannot be used with a local file. Select Firmware or Filesystem first.', true);
-    return;
-  }
-  fileInput = document.getElementById('fileInput');
-  onFileInput(fileInput.files);
+  onFileInput(document.getElementById('fileInput').files);
 }
 
 /**

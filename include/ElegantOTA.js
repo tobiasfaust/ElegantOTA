@@ -574,6 +574,18 @@ const validateFiles = (files) => {
   return true;
 };
 
+const validateOtaMode = (mode) => {
+  if (mode === "default") {
+    showAlert("Default OTA-Mode cannot be used with a local file. Select Firmware or Filesystem first.", true);
+    return false;
+  }
+  if (mode !== "fr" && mode !== "fs") {
+    showAlert("Select Firmware or Filesystem first.", true);
+    return false;
+  }
+  return true;
+};
+
 // Klick auf den Upload-Button öffnet den (versteckten) Datei-Dialog
 const uploadButton = document.getElementById("uploadButton");
 const fileInput = document.getElementById("fileInput");
@@ -581,23 +593,13 @@ const fileInput = document.getElementById("fileInput");
 uploadButton.addEventListener("click", function (event) {
   event.preventDefault();
   const mode = document.getElementById("otaMode").value;
-  if (mode === "default") {
-    showAlert("Default cannot be used with a local file. Select Firmware or Filesystem first.", true);
-    return;
-  }
-  if (mode !== "fr" && mode !== "fs") {
-    showAlert("Select Firmware or Filesystem first.", true);
-    return;
-  }
+  if (!validateOtaMode(mode)) return;
   fileInput.click();
 });
 
 /** Callback des Datei-Inputs (im HTML als onFileInput referenziert) */
 function onFileInput(files, mode = document.getElementById("otaMode").value) {
-  if (mode !== "fr" && mode !== "fs") {
-    showAlert("Default cannot be used with a local file. Select Firmware or Filesystem first.", true);
-    return false;
-  }
+  if (!validateOtaMode(mode)) return false;
   if (!validateFiles(files)) return false;
   startOTA(files[0], mode);
 }

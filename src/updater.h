@@ -55,10 +55,15 @@ class Updater {
 
     /**
      * @brief Finalize the update: verify the MD5 hash and, for firmware
-     *        updates, validate the image and switch the boot partition
+     *        updates, validate the image and optionally switch the boot partition
+     * @param activateFirmware false keeps a validated image pending
      * @return true on success
      */
-    bool end();
+    bool end(bool activateFirmware = true);
+
+    bool hasPendingFirmware() const { return _pending_partition != nullptr; }
+    bool activatePendingFirmware();
+    void discardPendingFirmware() { _pending_partition = nullptr; }
 
     /**
      * @brief Get the current update mode
@@ -103,6 +108,7 @@ class Updater {
     bool fail(const String& message);
 
     const esp_partition_t* _partition = nullptr;
+    const esp_partition_t* _pending_partition = nullptr;
     esp_ota_handle_t _ota_handle = 0;
     bool        _ota_handle_valid = false;
     uint8_t*    _buffer = nullptr;

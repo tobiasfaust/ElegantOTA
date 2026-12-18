@@ -142,7 +142,7 @@ bool Updater::flushBuffer() {
   return true;
 }
 
-bool Updater::end() {
+bool Updater::end(bool activateFirmware) {
   if (_error || _mode == MODE_NONE) return false;
 
   if (_mode == MODE_FILESYSTEM && !flushBuffer()) return false;
@@ -159,12 +159,20 @@ bool Updater::end() {
     if (err != ESP_OK) {
       return fail("Image validation failed: " + String(esp_err_to_name(err)));
     }
-    err = esp_ota_set_boot_partition(_partition);
-    if (err != ESP_OK) {
-      return fail("Setting boot partition failed: " + String(esp_err_to_name(err)));
-    }
+    _pending_partition = _partition;
+    if (activateFirmware && !activatePendingFirmware()) return false;
   }
 
+  return true;
+}
+
+bool Updater::activatePendingFirmware() {
+  if (!_pending_partition) return fail("No pending firmware update");
+  esp_err_t err = esp_ota_set_boot_partition(_pending_partition);
+  if (err != ESP_OK) {
+    return fail("Setting boot partition failed: " + String(esp_err_to_name(err)));
+  }
+  _pending_partition = nullptr;
   return true;
 }
 

@@ -117,6 +117,10 @@ class ElegantOTAClass{
 
     String _update_error_str = "";
     unsigned long _current_progress_size;
+    bool _combinedFirmwareUpload = false;
+    bool _completeCombinedFilesystem = false;
+    bool _uploadFinished = false;
+    String _pendingFilesystemHash = "";
 
     std::function<void()> preUpdateCallback = NULL;
     std::function<void(size_t current, size_t final)> progressUpdateCallback = NULL;

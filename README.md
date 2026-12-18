@@ -46,6 +46,22 @@ ElegantOTA works on the following microcontrollers/boards:
 <br/>
 <br/>
 
+## Combined updates
+
+On ESP32, the OTA page offers **Default (Firmware + Filesystem)** for a
+published version containing both images for the selected chip and variant.
+Both images are downloaded before flashing. Firmware is validated first,
+then the filesystem is written, and finally the firmware is activated and
+the device restarts if automatic reboot is enabled. Individual firmware and
+filesystem updates remain available; Default cannot be used with a local file.
+
+If the filesystem update fails, retry the same filesystem image using the
+Filesystem option while the device is still running. A different image is
+rejected while the firmware is pending. If the device restarted or the
+pending firmware is unavailable, run Default again. Filesystem writes are
+in-place and cannot be rolled back after an interruption. The application
+must ensure the filesystem partition can be safely updated while in use.
+
 <h2>Documentation</h2>
 <p>Learn more about Installation & Usage: <a href="https://docs.elegantota.pro">Click Here</a></p>
 

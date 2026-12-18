@@ -29,7 +29,8 @@ function init() {
           window.chipFamily = data.chipfamily;
           window.FWVersion = data.FWVersion; 
           window.FWVariant = data.FWVariant;
-          window.HwId = data.HwId;    
+          window.HwId = data.HwId;
+          window.combinedOTA = data.combinedOTA === true;
 
           return Promise.all([
               // lade die javascripts
@@ -85,6 +86,14 @@ function setOtaModes(list) {
   def.selected = true;
   parent.appendChild(def);
 
+  if (window.combinedOTA && list.has('firmware') && list.has('filesystem')) {
+    const o = document.createElement('option');
+    o.value = 'default';
+    o.text = 'Default (Firmware + Filesystem)';
+    o.selected = true;
+    parent.appendChild(o);
+  }
+
   if (list.has('filesystem')) {
     const o = document.createElement('option');
     o.value = 'fs';
@@ -102,10 +111,11 @@ function setOtaModes(list) {
 
 function resetOtaModes(versionNumber) { 
   const fileTypes = new Set();
+  const variant = document.getElementById('variants').value;
 
   // check at first the releases which OTA-Modes are available for the selected version and chipFamily
   for (const release of releases) {
-    if (release.build == versionNumber) {
+    if (release.build == versionNumber && release.variant == variant) {
       release.builds.forEach(build => {
         if (build.chipFamily == chipFamily) {
           build.parts.forEach(part => {
@@ -117,7 +127,7 @@ function resetOtaModes(versionNumber) {
   }
 
   for (const version of versions) {
-    if (version.build == versionNumber) {
+    if (version.build == versionNumber && version.variant == variant) {
       version.builds.forEach(build => {
         if (build.chipFamily == chipFamily) {
           build.parts.forEach(part => {
@@ -128,12 +138,12 @@ function resetOtaModes(versionNumber) {
     }
   }
 
-  if (!versionNumber || fileTypes.size == 0) {
+  if (!versionNumber) {
     fileTypes.add('firmware');
     fileTypes.add('filesystem');
   }
   
-  if(versionNumber && fileTypes.size > 1) document.getElementById('hintMultipleModes').style.display = 'flex';
+  if(versionNumber && fileTypes.has('firmware') && fileTypes.has('filesystem')) document.getElementById('hintMultipleModes').style.display = 'flex';
   else document.getElementById('hintMultipleModes').style.display = 'none';
     
   setOtaModes(fileTypes);
@@ -237,6 +247,10 @@ function onVersionSelect() {
  */
 function onFileSelect() {
   otamode = document.getElementById('otaMode').value;
+  if (otamode === 'default') {
+    alert('Default cannot be used with a local file. Select Firmware or Filesystem first.');
+    return;
+  }
   fileInput = document.getElementById('fileInput');
   onFileInput(fileInput.files);
 }
@@ -246,34 +260,52 @@ function onFileSelect() {
  * @param {Array} the right parts section of selected variant and chipFamily 
  */
 async function loadBinaryFile(files) {
-  const fileType = document.getElementById('otaMode').value === 'fr' ? 'firmware' : 'filesystem';
-  const part = files.find(part => part.filetype === fileType);
+  const mode = document.getElementById('otaMode').value;
+  try {
+    if (mode === 'default') {
+      const firmware = files.find(part => part.filetype === 'firmware');
+      const filesystem = files.find(part => part.filetype === 'filesystem');
+      if (!firmware || !filesystem) throw new Error('Both firmware and filesystem are required for Default.');
+      const images = await Promise.all([downloadBinary(firmware), downloadBinary(filesystem)]);
+      await window.startCombinedOTA(images[0], images[1]);
+    } else {
+      const fileType = mode === 'fr' ? 'firmware' : 'filesystem';
+      const part = files.find(part => part.filetype === fileType);
+      if (!part) throw new Error(`No ${fileType} image found for the selected version and variant.`);
+      const file = await downloadBinary(part);
+      onFileInput([file], mode);
+    }
+  } catch (error) {
+    alert('Could not download update: ' + error.message);
+  }
+}
 
-  var file;
+async function downloadBinary(part) {
+  let url;
   // if requested file is an asset from a release
   if (part.asset_apiUrl) {
-    file = "http://www.diefaeuste.de:30080/" + part.asset_apiUrl;
+    url = "http://www.diefaeuste.de:30080/" + part.asset_apiUrl;
     console.log(`file found in github release: ${part.path}`);
     console.log(`use asset file instead: ${part.asset_apiUrl}`);
   } else {
     console.log(`file found in github project folder: ${part.path}`);
-    file = part.path;
+    url = part.path;
   }
 
-  fetch(file, {
-    method: 'GET',
-    headers: {
-      'Accept': 'application/octet-stream'
-    }
-  })
-  .then(response => response.arrayBuffer())
-  .then(buffer => {
-      const blob = new Blob([buffer], { type: 'application/octet-stream' });
-      const file = new File([blob], part.path.split('/').pop(), { type: 'application/octet-stream' });
-      onFileInput([file]);
-  })
-  .catch(error => console.error('Error loading release asset:', error));
-  
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/octet-stream'
+      }
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    if (blob.size === 0) throw new Error('Empty image');
+    return new File([blob], part.path.split('/').pop(), { type: 'application/octet-stream' });
+  } catch (error) {
+    throw new Error(`${part.filetype}: ${error.message}`);
+  }
 }
 
 </script>
@@ -311,7 +343,7 @@ async function loadBinaryFile(files) {
                 onchange="resetVariants(this.value);resetOtaModes(this.value)">
             </select>
             </td><td>
-            <button id="uploadButton" onclick="onVersionSelect()" class="dark:text-white bg-gray-50 border border-[#b0b3b8] border-opacity-40 hover:bg-gray-200 text-gray-700 focus:outline-none focus:ring-4 focus:ring-gray-200 rounded-full px-5 py-3 mr-2 flex flex-row gap-3 items-center dark:bg-[#242526] dark:hover:bg-[#3a3b3c] dark:focus:ring-[#3a3b3c] dark:border-[#3a3b3c]">
+            <button type="button" onclick="onVersionSelect()" class="dark:text-white bg-gray-50 border border-[#b0b3b8] border-opacity-40 hover:bg-gray-200 text-gray-700 focus:outline-none focus:ring-4 focus:ring-gray-200 rounded-full px-5 py-3 mr-2 flex flex-row gap-3 items-center dark:bg-[#242526] dark:hover:bg-[#3a3b3c] dark:focus:ring-[#3a3b3c] dark:border-[#3a3b3c]">
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-down"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="M12 12v6"/><path d="m15 15-3-3-3 3"/></svg>
           </button>
           </td></tr></table>
@@ -392,7 +424,7 @@ async function loadBinaryFile(files) {
             <p>
               Variant
             </p>
-            <select id="variants" class="block appearance-none py-1 px-2 text-sm text-gray-900 border border-gray-200 rounded-lg bg-gray-50 focus:ring-blue-500 focus:border-blue-500 dark:bg-[#242526] dark:border-[#242526] dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
+            <select id="variants" onchange="resetOtaModes(document.getElementById('versions').value)" class="block appearance-none py-1 px-2 text-sm text-gray-900 border border-gray-200 rounded-lg bg-gray-50 focus:ring-blue-500 focus:border-blue-500 dark:bg-[#242526] dark:border-[#242526] dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
             </select>
           </div>
 

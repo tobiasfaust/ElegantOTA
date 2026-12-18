@@ -436,118 +436,116 @@ const hide = (id) => {
 };
 
 const setProgressTitle = (text) => {
-  document.getElementById("progressTitle").innerHTML = text;
+  document.getElementById("progressTitle").textContent = text;
 };
 
 const setErrorTitle = (text) => {
-  document.getElementById("errorTitle").innerHTML = text;
+  document.getElementById("errorTitle").textContent = text;
 };
 
 const setErrorReason = (text) => {
-  document.getElementById("errorReason").innerHTML = text;
+  document.getElementById("errorReason").textContent = text;
 };
 
 /** MD5-Prüfsumme einer Datei berechnen (als Hex-String) */
 const getFileMD5 = async (file) =>
   new Promise((resolve, reject) => {
-    let hash = "";
     const reader = new FileReader();
     reader.onload = function (event) {
-      hash = md5(event.target.result);
-      resolve(hash);
+      resolve(md5(new Uint8Array(event.target.result)));
     };
+    reader.onerror = () => reject(new Error("Could not read the file"));
+    reader.onabort = () => reject(new Error("File reading was interrupted"));
     reader.readAsArrayBuffer(file);
   });
 
-/**
- * Führt den OTA-Upload durch:
- *  1. MD5-Hash der Datei berechnen
- *  2. GET /ota/start?mode=<firmware|filesystem>&hash=<md5> aufrufen
- *  3. Datei per POST /ota/upload hochladen (mit Fortschrittsanzeige)
- */
-const startOTA = async (file) => {
+const showProgress = () => {
   hide("uploadColumn");
   hide("settingsColumn");
   show("progressColumn");
+};
 
-  const otaMode = document.getElementById("otaMode").value;
+const showError = (title, reason) => {
+  hide("progressColumn");
+  show("errorColumn");
+  setErrorTitle(title);
+  setErrorReason(reason);
+};
 
-  try {
-    const hash = await getFileMD5(file);
+const uploadFile = async (file, mode, hash, extra = {}) => {
+  setProgressTitle("Starting " + (mode === "fr" ? "firmware" : "filesystem") + " update");
+  const params = new URLSearchParams({ mode, hash, ...extra });
+  const response = await fetch(`/ota/start?${params}`);
+  if (!response.ok) {
+    throw new Error((await response.text()) || `Start failed (${response.status})`);
+  }
 
-    setProgressTitle("Starting OTA Process");
-    const startResponse = await fetch(`/ota/start?mode=${otaMode}&hash=${hash}`);
-    if (!startResponse.ok) {
-      throw new Error("Start OTA process failed");
-    }
-    const startText = await startResponse.text();
-    console.log("Start OTA response:", startText);
-
+  await new Promise((resolve, reject) => {
     const formData = new FormData();
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/ota/upload");
-
-    // Fortschrittsanzeige aktualisieren
-    xhr.upload.addEventListener(
-      "progress",
-      function (event) {
-        const percent = Math.round((event.loaded / event.total) * 100);
-        document.getElementById("progressBar").style.width = percent + "%";
-        document.getElementById("progressValue").innerHTML = percent + "%";
-      },
-      false
-    );
-
+    document.getElementById("progressBar").style.width = "0%";
+    document.getElementById("progressValue").textContent = "0%";
     xhr.upload.onprogress = function (event) {
       if (event.lengthComputable) {
         const percent = Math.round((event.loaded / event.total) * 100);
         document.getElementById("progressBar").style.width = percent + "%";
-        document.getElementById("progressValue").innerHTML = percent + "%";
+        document.getElementById("progressValue").textContent = percent + "%";
       }
     };
-
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState !== 4) return;
-
-      document.getElementById("progressBar").style.width = "100%";
-      document.getElementById("progressBar").innerHTML = "100%";
-      hide("progressColumn");
-
-      if (xhr.status === 200) {
-        // Upload erfolgreich
-        show("successColumn");
-      } else if (xhr.status === 400) {
-        // Server hat den Upload mit einer Fehlermeldung abgelehnt
-        show("errorColumn");
-        setErrorTitle("Upload failed");
-        setErrorReason(xhr.responseText);
-      } else {
-        // Sonstiger Fehler
-        show("errorColumn");
-        setErrorTitle("Upload failed");
-        setErrorReason("Server returned status code " + xhr.status);
-      }
+    xhr.onload = function () {
+      if (xhr.status === 200) resolve();
+      else reject(new Error(xhr.responseText || `Upload failed (${xhr.status})`));
     };
-
+    xhr.onerror = () => reject(new Error("Connection lost during upload"));
+    xhr.onabort = () => reject(new Error("Upload was interrupted"));
     formData.append("file", file, file.name);
     xhr.send(formData);
     setProgressTitle("Uploading " + file.name);
-  } catch (error) {
+  });
+};
+
+const startOTA = async (file, mode) => {
+  showProgress();
+  try {
+    await uploadFile(file, mode, await getFileMD5(file));
     hide("progressColumn");
-    show("errorColumn");
-    setErrorTitle("Upload failed");
-    setErrorReason(error.message);
+    show("successColumn");
+  } catch (error) {
+    const type = mode === "fr" ? "Firmware" : "Filesystem";
+    showError(type + " update failed", error.message + ". Select " + type +
+      " and retry with the correct image. If a combined update was interrupted by a device restart, run Default again.");
   }
 };
 
-/**
- * Prüft die ausgewählten Dateien:
- *  - nur eine Datei gleichzeitig (sofern "multiple" nicht gesetzt ist;
- *    "multiple" ist hier eine implizite globale Variable)
- *  - nur .bin-Dateien erlaubt
- */
+const startCombinedOTA = async (firmware, filesystem) => {
+  showProgress();
+  let step = "Preparing";
+  try {
+    setProgressTitle("Checking images");
+    const firmwareHash = await getFileMD5(firmware);
+    const filesystemHash = await getFileMD5(filesystem);
+    step = "Firmware";
+    await uploadFile(firmware, "fr", firmwareHash, {
+      combined: "firmware",
+      filesystemHash,
+    });
+    step = "Filesystem";
+    await uploadFile(filesystem, "fs", filesystemHash, { combined: "filesystem" });
+    hide("progressColumn");
+    show("successColumn");
+  } catch (error) {
+    const advice = step === "Filesystem"
+      ? "The filesystem may be incomplete and cannot be rolled back. Select Filesystem and retry the same image. If the device restarted or the pending firmware is unavailable, run Default again."
+      : step === "Firmware"
+        ? "Select Firmware to retry the firmware image, or run Default again to update both images."
+        : "Check both images and run Default again.";
+    showError(step + " update failed", error.message + ". " + advice);
+  }
+};
+
 const validateFiles = (files) => {
-  if (files.length > 1 && !multiple) {
+  if (files.length !== 1) {
     alert("You can only upload one (.bin) file at a time.");
     return false;
   }
@@ -564,13 +562,26 @@ const fileInput = document.getElementById("fileInput");
 
 uploadButton.addEventListener("click", function (event) {
   event.preventDefault();
+  const mode = document.getElementById("otaMode").value;
+  if (mode === "default") {
+    alert("Default cannot be used with a local file. Select Firmware or Filesystem first.");
+    return;
+  }
+  if (mode !== "fr" && mode !== "fs") {
+    alert("Select Firmware or Filesystem first.");
+    return;
+  }
   fileInput.click();
 });
 
 /** Callback des Datei-Inputs (im HTML als onFileInput referenziert) */
-function onFileInput(files) {
+function onFileInput(files, mode = document.getElementById("otaMode").value) {
+  if (mode !== "fr" && mode !== "fs") {
+    alert("Default cannot be used with a local file. Select Firmware or Filesystem first.");
+    return false;
+  }
   if (!validateFiles(files)) return false;
-  startOTA(files[0]);
+  startOTA(files[0], mode);
 }
 
 /** Seite neu laden, um die Ansicht zurückzusetzen */
@@ -580,4 +591,5 @@ function resetView() {
 
 // Globale Exporte für die Verwendung in HTML-Attributen
 window.onFileInput = onFileInput;
+window.startCombinedOTA = startCombinedOTA;
 window.resetView = resetView;

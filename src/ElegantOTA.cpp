@@ -71,6 +71,9 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
       if (_authenticate && !request->authenticate(_username.c_str(), _password.c_str())) {
         return request->requestAuthentication();
       }
+      if (this->_reboot) {
+        return request->send(409, "text/plain", "Device is restarting; wait before starting another update");
+      }
 
       // Get header x-ota-mode value, if present
       OTA_Mode mode = OTA_MODE_FIRMWARE;
@@ -80,9 +83,11 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
         if (argValue == "fs") {
           this->logf("OTA Mode: Filesystem");
           mode = OTA_MODE_FILESYSTEM;
-        } else {
+        } else if (argValue == "fr" || argValue == "firmware") {
           this->logf("OTA Mode: Firmware");
           mode = OTA_MODE_FIRMWARE;
+        } else {
+          return request->send(400, "text/plain", "Invalid OTA mode");
         }
         this->_currentOtaMode = mode;
       }
@@ -106,6 +111,38 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
         }
       }
 
+      String combined = request->hasParam("combined") ? request->getParam("combined")->value() : "";
+      #if defined(ESP32)
+        if (combined != "" && combined != "firmware" && combined != "filesystem") {
+          return request->send(400, "text/plain", "Invalid combined update step");
+        }
+        if ((combined == "firmware" && mode != OTA_MODE_FIRMWARE) ||
+            (combined == "filesystem" && mode != OTA_MODE_FILESYSTEM)) {
+          return request->send(400, "text/plain", "Combined update step does not match OTA mode");
+        }
+        String filesystemHash = request->hasParam("filesystemHash") ? request->getParam("filesystemHash")->value() : "";
+        if (combined == "firmware" && (md5hash.length() != 32 || filesystemHash.length() != 32)) {
+          return request->send(400, "text/plain", "Both image checksums are required for a combined update");
+        }
+        if (mode == OTA_MODE_FILESYSTEM && this->_updater.hasPendingFirmware() &&
+            !this->_pendingFilesystemHash.equalsIgnoreCase(md5hash)) {
+          return request->send(400, "text/plain", "Filesystem does not match the pending firmware. Retry with the original filesystem or start Default again.");
+        }
+        if (combined == "filesystem" && !this->_updater.hasPendingFirmware()) {
+          return request->send(409, "text/plain", "Pending firmware is unavailable. Start Default again.");
+        }
+        this->_combinedFirmwareUpload = combined == "firmware";
+        this->_completeCombinedFilesystem = mode == OTA_MODE_FILESYSTEM && this->_updater.hasPendingFirmware();
+        if (mode == OTA_MODE_FIRMWARE) {
+          this->_updater.discardPendingFirmware();
+          this->_pendingFilesystemHash = this->_combinedFirmwareUpload ? filesystemHash : "";
+        }
+      #else
+        if (combined != "") {
+          return request->send(400, "text/plain", "Combined updates are not supported on this device");
+        }
+      #endif
+
       #if DEBUGMODE >= 1
         // Serial output must be active to see the callback serial prints
         Serial.setDebugOutput(true);
@@ -115,6 +152,8 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
       if (preUpdateCallback != NULL) preUpdateCallback();
 
       // Start update process
+      this->_uploadFinished = false;
+      this->_update_error_str = "";
       #if defined(ESP8266)
         uint32_t update_size = mode == OTA_MODE_FILESYSTEM ? ((size_t)FS_end - (size_t)FS_start) : ((ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000);
         if (mode == OTA_MODE_FILESYSTEM) {
@@ -160,13 +199,18 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
           return request->requestAuthentication();
         }
         
-        if (this->hasUpdateError()) {
+        bool uploadFailed = this->hasUpdateError() || !this->_uploadFinished;
+        if (uploadFailed && this->_update_error_str.length() == 0) {
+          this->_update_error_str = "Upload was not completed";
+        }
+        if (uploadFailed) {
           if (postUpdateCallback != NULL) postUpdateCallback(false);
         }
 
-        AsyncWebServerResponse *response = request->beginResponse((this->hasUpdateError()) ? 400 : 200, "text/plain", (this->hasUpdateError()) ? _update_error_str.c_str() : "OK");
+        AsyncWebServerResponse *response = request->beginResponse(uploadFailed ? 400 : 200, "text/plain", uploadFailed ? _update_error_str.c_str() : "OK");
         response->addHeader("Connection", "close");
         response->addHeader("Access-Control-Allow-Origin", "*");
+        this->_uploadFinished = false;
         request->send(response);
 
   }, [&](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
@@ -191,7 +235,11 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
               written = (Update.write(data, len) == len);
             #endif
             if (!written) {
-                return request->send(400, "text/plain", "Failed to write chunked data to free space");
+                #if defined(ESP32)
+                  _update_error_str = this->_updater.errorString();
+                #endif
+                if (_update_error_str.length() == 0) _update_error_str = "Failed to write update data";
+                return request->send(400, "text/plain", _update_error_str.c_str());
             }
             _current_progress_size += len;
             // Progress update callback
@@ -201,7 +249,11 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
         if (final) { // if the final flag is set then this is the last frame of data
             bool endSuccess;
             #if defined(ESP32)
-              endSuccess = this->_updater.end();
+              endSuccess = this->_updater.end(!this->_combinedFirmwareUpload);
+              if (endSuccess && this->_completeCombinedFilesystem) {
+                endSuccess = this->_updater.activatePendingFirmware();
+                if (endSuccess) this->_pendingFilesystemHash = "";
+              }
             #else
               endSuccess = Update.end(true); //true to set the size to the current progress
             #endif
@@ -219,6 +271,7 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
                 #endif
                 this->logf(_update_error_str.c_str());
             } else {
+              this->_uploadFinished = true;
               #if defined(ESP32)
               if (this->_updater.isFilesystemMode()) {
                 this->logf("Filesystem update on partition '%s' finished, %u bytes written", this->FsPartitionLabel.c_str(), this->_updater.bytesWritten());
@@ -226,7 +279,7 @@ void ElegantOTAClass::begin(ELEGANTOTA_WEBSERVER *server, const char * username,
               #endif
               this->logf("Update of %s complete", filename.c_str());
               // Set reboot flag now, no Restore needed
-              if (_auto_reboot) {
+              if (_auto_reboot && !this->_combinedFirmwareUpload) {
                 _reboot_request_millis = millis();
                  _reboot = true;
               }
@@ -293,6 +346,11 @@ void ElegantOTAClass::getDeviceInfo(JsonDocument& doc) {
   jsonRoot["FWVersion"] = this->FWVersion.c_str();
   jsonRoot["HwId"] = this->id.c_str();
   jsonRoot["FWVariant"] = this->FWVariant.c_str();
+  #if defined(ESP32)
+    jsonRoot["combinedOTA"] = true;
+  #else
+    jsonRoot["combinedOTA"] = false;
+  #endif
 
 }
 

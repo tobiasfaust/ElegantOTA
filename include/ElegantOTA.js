@@ -580,7 +580,7 @@ const validateOtaMode = (mode) => {
     return false;
   }
   if (mode !== "fr" && mode !== "fs") {
-    showAlert("Select Firmware or Filesystem first.", true);
+    showAlert("Select OTA-Mode first", true);
     return false;
   }
   return true;
@@ -592,8 +592,16 @@ const fileInput = document.getElementById("fileInput");
 
 uploadButton.addEventListener("click", function (event) {
   event.preventDefault();
-  const mode = document.getElementById("otaMode").value;
-  if (!validateOtaMode(mode)) return;
+  const version = document.getElementById("versions");
+  const modeSelect = document.getElementById("otaMode");
+  const mode = modeSelect.value;
+  if (version.value) {
+    version.value = "";
+    version.dispatchEvent(new Event("change"));
+    if (mode === "fr" || mode === "fs") modeSelect.value = mode;
+  }
+  updateMultipleModesHint();
+  if (!validateOtaMode(modeSelect.value)) return;
   fileInput.click();
 });
 

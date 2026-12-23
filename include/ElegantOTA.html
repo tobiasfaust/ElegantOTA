@@ -130,7 +130,8 @@ function updateMultipleModesHint() {
   const mode = document.getElementById('otaMode');
   const hasFirmware = Array.from(mode.options).some(option => option.value === 'fr');
   const hasFilesystem = Array.from(mode.options).some(option => option.value === 'fs');
-  if (document.getElementById('versions').value && hasFirmware && hasFilesystem &&
+  if (document.getElementById('versions').value && document.getElementById('variants').value &&
+      hasFirmware && hasFilesystem &&
       (mode.value === 'fr' || mode.value === 'fs')) {
     showAlert('Please flash firmware AND filesystem together!', true);
   } else {
@@ -138,30 +139,42 @@ function updateMultipleModesHint() {
   }
 }
 
-function resetOtaModes(versionNumber) {
+function resetOtaModes(versionNumber, preserveSelection = false) {
   const variant = document.getElementById('variants').value;
-  const fileTypes = new Set(getVersionParts(versionNumber, variant).map(part => part.filetype));
+  const previousMode = document.getElementById('otaMode').value;
+  const variants = !versionNumber ? [] : variant ? [variant] : Array.from(getAvailableVariants(versions, releases, versionNumber, chipFamily));
+  const fileTypes = new Set();
+  let hasCombinedVariant = false;
+  for (const availableVariant of variants) {
+    const types = new Set(getVersionParts(versionNumber, availableVariant).map(part => part.filetype));
+    types.forEach(type => fileTypes.add(type));
+    if (types.has('firmware') && types.has('filesystem')) hasCombinedVariant = true;
+  }
   if (!versionNumber) {
     fileTypes.add('firmware');
     fileTypes.add('filesystem');
   }
 
-  setOtaModes(fileTypes, !!versionNumber);
+  setOtaModes(fileTypes, !!versionNumber && hasCombinedVariant);
+  if (preserveSelection && previousMode &&
+      Array.from(document.getElementById('otaMode').options).some(option => option.value === previousMode)) {
+    document.getElementById('otaMode').value = previousMode;
+  }
   updateMultipleModesHint();
 }
   
 function resetVariants(versionNumber) {
-  const variants = getAvailableVariants(versions, releases, versionNumber, chipFamily); // return a Set of available variants
+  const variants = versionNumber ? getAvailableVariants(versions, releases, versionNumber, chipFamily) : new Set();
 
   const parent = document.getElementById('variants');
   parent.innerHTML = ''; // Clear existing list
 
   // Add a default option if no variants are available
-  if (variants.size == 0) {
+  if (versionNumber && variants.size == 0) {
     variants.add('default');
   } 
   
-  if (variants.size > 1) {
+  if (variants.size != 1) {
     const def = document.createElement('option');
     def.value = '';
     def.text = 'Select Variant';
@@ -378,20 +391,20 @@ async function downloadBinary(part) {
             Settings
           </p>
         </div>
-        <div id="settingsContent" class="flex flex-col gap-4 mt-6 w-[300px]">
+        <div id="settingsContent" class="flex flex-col gap-4 mt-6 w-[400px]">
           <div class="flex flex-row justify-between items-center gap-4">
             <p>
-              OTA Mode
+              Variant
             </p>
-            <select id="otaMode" onchange="updateMultipleModesHint()" class="block appearance-none py-1 px-2 text-sm text-gray-900 border border-gray-200 rounded-lg bg-gray-50 focus:ring-blue-500 focus:border-blue-500 dark:bg-[#242526] dark:border-[#242526] dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
+            <select id="variants" onchange="resetOtaModes(document.getElementById('versions').value, true)" class="block appearance-none py-1 px-2 text-sm text-gray-900 border border-gray-200 rounded-lg bg-gray-50 focus:ring-blue-500 focus:border-blue-500 dark:bg-[#242526] dark:border-[#242526] dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
             </select>
           </div>
 
           <div class="flex flex-row justify-between items-center gap-4">
             <p>
-              Variant
+              OTA Mode
             </p>
-            <select id="variants" onchange="resetOtaModes(document.getElementById('versions').value)" class="block appearance-none py-1 px-2 text-sm text-gray-900 border border-gray-200 rounded-lg bg-gray-50 focus:ring-blue-500 focus:border-blue-500 dark:bg-[#242526] dark:border-[#242526] dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
+            <select id="otaMode" onchange="updateMultipleModesHint()" class="block appearance-none py-1 px-2 text-sm text-gray-900 border border-gray-200 rounded-lg bg-gray-50 focus:ring-blue-500 focus:border-blue-500 dark:bg-[#242526] dark:border-[#242526] dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500">
             </select>
           </div>
 
